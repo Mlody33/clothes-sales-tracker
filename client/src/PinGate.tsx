@@ -1,8 +1,14 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import { loginWithPin } from './api';
 
 const PIN_LENGTH = 6;
+const KEYPAD_ROWS = [
+  ['1', '2', '3'],
+  ['4', '5', '6'],
+  ['7', '8', '9'],
+  ['', '0', 'backspace'],
+] as const;
 
 interface PinGateProps {
   onSuccess: () => void;
@@ -13,24 +19,8 @@ export function PinGate({ onSuccess }: PinGateProps) {
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [shakeKey, setShakeKey] = useState(0);
-  const inputRef = useRef<HTMLInputElement>(null);
 
-  function focusInput() {
-    const el = inputRef.current;
-    if (!el) return;
-    el.focus({ preventScroll: true });
-    // Ensure caret stays at the end
-    const len = el.value.length;
-    el.setSelectionRange?.(len, len);
-  }
-
-  useEffect(() => {
-    focusInput();
-    const t = setTimeout(focusInput, 100);
-    return () => clearTimeout(t);
-  }, []);
-
-  async function submitPin(value: string) {
+  const submitPin = useCallback(async (value: string) => {
     setSubmitting(true);
     setError(null);
     try {
@@ -41,7 +31,6 @@ export function PinGate({ onSuccess }: PinGateProps) {
         setError(result.error);
         setPin('');
         setShakeKey((k) => k + 1);
-        requestAnimationFrame(focusInput);
       }
     } catch {
       setError('Błąd połączenia z serwerem');
@@ -50,20 +39,44 @@ export function PinGate({ onSuccess }: PinGateProps) {
     } finally {
       setSubmitting(false);
     }
-  }
+  }, [onSuccess]);
 
-  function handleChange(e: React.ChangeEvent<HTMLInputElement>) {
+  const handleDigit = useCallback((digit: string) => {
     if (submitting) return;
-    const digits = e.target.value.replace(/\D/g, '').slice(0, PIN_LENGTH);
-    setPin(digits);
-    if (error) setError(null);
-    if (digits.length === PIN_LENGTH) {
-      void submitPin(digits);
+    setError(null);
+    setPin((prev) => {
+      if (prev.length >= PIN_LENGTH) return prev;
+      const next = prev + digit;
+      if (next.length === PIN_LENGTH) {
+        void submitPin(next);
+      }
+      return next;
+    });
+  }, [submitting, submitPin]);
+
+  const handleBackspace = useCallback(() => {
+    if (submitting) return;
+    setError(null);
+    setPin((prev) => prev.slice(0, -1));
+  }, [submitting]);
+
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (submitting) return;
+      if (e.key >= '0' && e.key <= '9') {
+        e.preventDefault();
+        handleDigit(e.key);
+      } else if (e.key === 'Backspace') {
+        e.preventDefault();
+        handleBackspace();
+      }
     }
-  }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [submitting, handleDigit, handleBackspace]);
 
   return (
-    <div className="pin-gate" onClick={focusInput}>
+    <div className="pin-gate">
       <motion.div
         key={shakeKey}
         className="pin-card"
@@ -74,33 +87,14 @@ export function PinGate({ onSuccess }: PinGateProps) {
         <h1 className="pin-title">Wpisz PIN</h1>
         <p className="pin-subtitle">Podaj 6-cyfrowy kod dostępu</p>
 
-        <label className="pin-input-wrap" htmlFor="pin-input">
-          <div className="pin-dots" aria-hidden="true">
-            {Array.from({ length: PIN_LENGTH }).map((_, i) => (
-              <div
-                key={i}
-                className={`pin-dot${i < pin.length ? ' pin-dot-filled' : ''}${i === pin.length && !submitting ? ' pin-dot-active' : ''}`}
-              />
-            ))}
-          </div>
-
-          <input
-            id="pin-input"
-            ref={inputRef}
-            type="tel"
-            inputMode="numeric"
-            pattern="[0-9]*"
-            autoComplete="one-time-code"
-            enterKeyHint="done"
-            autoFocus
-            aria-label="Kod PIN (6 cyfr)"
-            className="pin-hidden-input"
-            value={pin}
-            onChange={handleChange}
-            disabled={submitting}
-            maxLength={PIN_LENGTH}
-          />
-        </label>
+        <div className="pin-dots" aria-label={`Wpisano ${pin.length} z ${PIN_LENGTH} cyfr`}>
+          {Array.from({ length: PIN_LENGTH }).map((_, i) => (
+            <div
+              key={i}
+              className={`pin-dot${i < pin.length ? ' pin-dot-filled' : ''}${i === pin.length && !submitting ? ' pin-dot-active' : ''}`}
+            />
+          ))}
+        </div>
 
         <div className="pin-status" role="alert" aria-live="polite">
           {submitting ? (
@@ -108,6 +102,39 @@ export function PinGate({ onSuccess }: PinGateProps) {
           ) : error ? (
             <span className="pin-error">{error}</span>
           ) : null}
+        </div>
+
+        <div className="pin-keypad" role="group" aria-label="Klawiatura numeryczna">
+          {KEYPAD_ROWS.flat().map((key, idx) => {
+            if (key === '') {
+              return <div key={`empty-${idx}`} className="pin-key-spacer" aria-hidden="true" />;
+            }
+            if (key === 'backspace') {
+              return (
+                <button
+                  key="backspace"
+                  type="button"
+                  className="pin-key pin-key-action"
+                  onClick={handleBackspace}
+                  disabled={submitting || pin.length === 0}
+                  aria-label="Usuń cyfrę"
+                >
+                  ⌫
+                </button>
+              );
+            }
+            return (
+              <button
+                key={key}
+                type="button"
+                className="pin-key"
+                onClick={() => handleDigit(key)}
+                disabled={submitting}
+              >
+                {key}
+              </button>
+            );
+          })}
         </div>
       </motion.div>
     </div>
