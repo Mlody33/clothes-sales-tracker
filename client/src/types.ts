@@ -1,5 +1,5 @@
 export interface EntryTag {
-  type: 'size' | 'source';
+  type: 'size' | 'source' | 'channel';
   value: string;
 }
 
