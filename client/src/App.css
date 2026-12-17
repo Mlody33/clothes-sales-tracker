@@ -1319,7 +1319,7 @@ body {
   background: rgba(255, 255, 255, 0.92);
   backdrop-filter: blur(12px);
   border-radius: 20px;
-  padding: 32px 24px 28px;
+  padding: 28px 24px 24px;
   box-shadow: var(--shadow);
   text-align: center;
   position: relative;
@@ -1333,23 +1333,16 @@ body {
 }
 
 .pin-subtitle {
-  margin: 0 0 28px;
+  margin: 0 0 24px;
   font-size: 0.95rem;
   color: var(--text-muted);
-}
-
-.pin-input-wrap {
-  position: relative;
-  display: block;
-  padding: 12px 0;
-  margin-bottom: 8px;
-  cursor: text;
 }
 
 .pin-dots {
   display: flex;
   justify-content: center;
   gap: 12px;
+  margin-bottom: 12px;
 }
 
 .pin-dot {
@@ -1372,24 +1365,10 @@ body {
   transform: scale(1.08);
 }
 
-.pin-hidden-input {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  opacity: 0.01;
-  background: transparent;
-  color: transparent;
-  caret-color: transparent;
-  border: none;
-  outline: none;
-  font-size: 16px;
-}
-
 .pin-status {
   min-height: 22px;
   font-size: 0.875rem;
-  margin-top: 8px;
+  margin-bottom: 16px;
 }
 
 .pin-loading {
@@ -1399,6 +1378,54 @@ body {
 .pin-error {
   color: var(--danger);
   font-weight: 500;
+}
+
+.pin-keypad {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  max-width: 264px;
+  margin: 0 auto;
+}
+
+.pin-key {
+  height: 60px;
+  border-radius: 16px;
+  border: 1px solid rgba(196, 167, 125, 0.28);
+  background: var(--bg);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 1.4rem;
+  font-weight: 600;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  transition: transform 0.1s ease, background-color 0.15s ease;
+}
+
+.pin-key:active:not(:disabled) {
+  transform: scale(0.94);
+  background: rgba(224, 160, 32, 0.18);
+}
+
+.pin-key:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.pin-key-action {
+  background: transparent;
+  border-color: transparent;
+  font-size: 1.35rem;
+  color: var(--text-muted);
+}
+
+.pin-key-spacer {
+  height: 60px;
 }
 
 /* Reduce motion */
