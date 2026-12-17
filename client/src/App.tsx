@@ -2,12 +2,16 @@ import { useState, useRef, useEffect, useLayoutEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { AddEntryForm } from './AddEntryForm';
 import { EntryList } from './EntryList';
+import { PinGate } from './PinGate';
+import { fetchAuthStatus, setUnauthorizedHandler } from './api';
 import './App.css';
 
 type Tab = 'add' | 'list';
+type AuthState = 'loading' | 'locked' | 'unlocked';
 
 const now = new Date();
 export default function App() {
+  const [authState, setAuthState] = useState<AuthState>('loading');
   const [tab, setTab] = useState<Tab>('list');
   const [listKey, setListKey] = useState(0);
   const [selectedEntryId, setSelectedEntryId] = useState<string | null>(null);
@@ -23,6 +27,24 @@ export default function App() {
   const mainRef = useRef<HTMLElement>(null);
   const listScrollTopRef = useRef(0);
   const shouldRestoreScrollRef = useRef(false);
+
+  useEffect(() => {
+    setUnauthorizedHandler(() => setAuthState('locked'));
+    let cancelled = false;
+    fetchAuthStatus()
+      .then((status) => {
+        if (!cancelled) {
+          setAuthState(status.required && !status.authenticated ? 'locked' : 'unlocked');
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setAuthState('locked');
+      });
+    return () => {
+      cancelled = true;
+      setUnauthorizedHandler(null);
+    };
+  }, []);
 
   useEffect(() => {
     mainRef.current?.scrollTo(0, 0);
@@ -96,6 +118,14 @@ export default function App() {
     setShowUnsoldOnly(false);
     setSelectedTags([]);
     setTimeout(() => setJustAdded(false), 200);
+  }
+
+  if (authState === 'loading') {
+    return <div className="app" />;
+  }
+
+  if (authState === 'locked') {
+    return <PinGate onSuccess={() => setAuthState('unlocked')} />;
   }
 
   return (

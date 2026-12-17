@@ -9,6 +9,8 @@ services:
       - ./data:/app/data
     environment:
       - PORT=3001
+      # Set a 6-digit PIN to enable app authentication (leave empty to disable)
+      - APP_PIN=${APP_PIN:-}
     healthcheck:
       test: ["CMD", "bun", "-e", "const response = await fetch('http://127.0.0.1:' + (process.env.PORT || '3001') + '/api/health', { signal: AbortSignal.timeout(3000) }); process.exit(response.status === 200 ? 0 : 1);"]
       interval: 30s

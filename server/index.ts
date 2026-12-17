@@ -1,10 +1,113 @@
 import { mkdir, readFile, writeFile, access } from 'fs/promises';
 import { existsSync } from 'fs';
+import { createHash, createHmac, timingSafeEqual } from 'crypto';
 import path from 'path';
 
 const DATA_FILE = path.join(process.env.DATA_DIR ?? path.resolve(import.meta.dir, 'data'), 'entries.json');
 const PUBLIC_DIR = path.resolve(import.meta.dir, 'public');
 const PORT = Number(process.env.PORT) || 3001;
+
+const APP_PIN = (process.env.APP_PIN ?? '').trim();
+const AUTH_ENABLED = APP_PIN.length > 0;
+const SESSION_COOKIE = 'cst_session';
+const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+const SIGNING_KEY = createHash('sha256')
+  .update(`clothes-sales-tracker-v1:${process.env.APP_SECRET || APP_PIN}`)
+  .digest();
+const PIN_HASH = createHash('sha256').update(APP_PIN).digest();
+
+const RATE_LIMIT_WINDOW_MS = 5 * 60 * 1000; // 5 minutes
+const RATE_LIMIT_MAX_ATTEMPTS = 5;
+let failedLoginState: { count: number; resetAt: number } = { count: 0, resetAt: 0 };
+
+function checkRateLimit(): { allowed: boolean; retryAfterSeconds?: number } {
+  const now = Date.now();
+  if (failedLoginState.resetAt <= now) {
+    failedLoginState = { count: 0, resetAt: 0 };
+    return { allowed: true };
+  }
+  if (failedLoginState.count >= RATE_LIMIT_MAX_ATTEMPTS) {
+    return { allowed: false, retryAfterSeconds: Math.max(1, Math.ceil((failedLoginState.resetAt - now) / 1000)) };
+  }
+  return { allowed: true };
+}
+
+function recordFailedAttempt(): void {
+  const now = Date.now();
+  if (failedLoginState.resetAt <= now) {
+    failedLoginState = { count: 1, resetAt: now + RATE_LIMIT_WINDOW_MS };
+  } else {
+    failedLoginState.count += 1;
+  }
+}
+
+function clearFailedAttempts(): void {
+  failedLoginState = { count: 0, resetAt: 0 };
+}
+
+function verifyPin(providedPin: string): boolean {
+  const providedHash = createHash('sha256').update(providedPin).digest();
+  return timingSafeEqual(providedHash, PIN_HASH);
+}
+
+function createSessionToken(): string {
+  const expiresAt = String(Date.now() + SESSION_TTL_MS);
+  const sig = createHmac('sha256', SIGNING_KEY).update(expiresAt).digest('hex');
+  return `${expiresAt}.${sig}`;
+}
+
+function verifySessionToken(token: string): boolean {
+  const dotIdx = token.indexOf('.');
+  if (dotIdx === -1) return false;
+  const expiresAtStr = token.slice(0, dotIdx);
+  const sigHex = token.slice(dotIdx + 1);
+  const expiresAt = Number(expiresAtStr);
+  if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) return false;
+  const expectedHex = createHmac('sha256', SIGNING_KEY).update(expiresAtStr).digest('hex');
+  const sigBuf = Buffer.from(sigHex, 'utf-8');
+  const expectedBuf = Buffer.from(expectedHex, 'utf-8');
+  if (sigBuf.length !== expectedBuf.length) return false;
+  return timingSafeEqual(sigBuf, expectedBuf);
+}
+
+function parseCookie(req: Request, name: string): string | null {
+  const header = req.headers.get('cookie');
+  if (!header) return null;
+  for (const part of header.split(';')) {
+    const eqIdx = part.indexOf('=');
+    if (eqIdx === -1) continue;
+    const key = part.slice(0, eqIdx).trim();
+    if (key === name) {
+      try {
+        return decodeURIComponent(part.slice(eqIdx + 1).trim());
+      } catch {
+        return null;
+      }
+    }
+  }
+  return null;
+}
+
+function isAuthenticated(req: Request): boolean {
+  if (!AUTH_ENABLED) return true;
+  const token = parseCookie(req, SESSION_COOKIE);
+  return token ? verifySessionToken(token) : false;
+}
+
+function buildSessionCookie(req: Request, value: string, maxAgeSeconds: number): string {
+  const isHttps =
+    req.headers.get('x-forwarded-proto') === 'https' ||
+    new URL(req.url).protocol === 'https:';
+  const parts = [
+    `${SESSION_COOKIE}=${encodeURIComponent(value)}`,
+    'HttpOnly',
+    'SameSite=Lax',
+    'Path=/',
+    `Max-Age=${maxAgeSeconds}`,
+  ];
+  if (isHttps) parts.push('Secure');
+  return parts.join('; ');
+}
 
 const KNOWN_SOURCES = [
   'zara', 'h&m', 'hm', 'nike', 'adidas', 'reserved', 'stradivarius',
@@ -101,6 +204,61 @@ async function handleRequest(req: Request): Promise<Response> {
   // GET /api/health — lightweight liveness check for Docker Compose.
   if (req.method === 'GET' && pathname === '/api/health') {
     return json({ status: 'ok' });
+  }
+
+  // GET /api/auth/status
+  if (req.method === 'GET' && pathname === '/api/auth/status') {
+    return json({
+      required: AUTH_ENABLED,
+      authenticated: isAuthenticated(req),
+    });
+  }
+
+  // POST /api/auth/login
+  if (req.method === 'POST' && pathname === '/api/auth/login') {
+    if (!AUTH_ENABLED) {
+      return json({ ok: true });
+    }
+    const limit = checkRateLimit();
+    if (!limit.allowed) {
+      return new Response(
+        JSON.stringify({
+          error: 'Zbyt wiele nieudanych prób. Spróbuj ponownie za chwilę.',
+          retryAfterSeconds: limit.retryAfterSeconds,
+        }),
+        {
+          status: 429,
+          headers: {
+            'Content-Type': 'application/json',
+            'Retry-After': String(limit.retryAfterSeconds ?? 60),
+          },
+        },
+      );
+    }
+    try {
+      const body = await req.json() as { pin?: unknown };
+      const pin = typeof body?.pin === 'string' ? body.pin.trim() : '';
+      if (!pin || !verifyPin(pin)) {
+        recordFailedAttempt();
+        return json({ error: 'Nieprawidłowy PIN' }, 401);
+      }
+      clearFailedAttempts();
+      const token = createSessionToken();
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/json',
+          'Set-Cookie': buildSessionCookie(req, token, Math.floor(SESSION_TTL_MS / 1000)),
+        },
+      });
+    } catch {
+      return json({ error: 'Nieprawidłowe żądanie' }, 400);
+    }
+  }
+
+  // Protect all other /api/* endpoints when APP_PIN is configured
+  if (pathname.startsWith('/api/') && !isAuthenticated(req)) {
+    return json({ error: 'Unauthorized' }, 401);
   }
 
   // GET /api/price-suggestions
@@ -291,9 +449,18 @@ async function handleRequest(req: Request): Promise<Response> {
 
   // Serve static files in production
   if (!pathname.startsWith('/api') && existsSync(PUBLIC_DIR)) {
-    const filePath = path.join(PUBLIC_DIR, pathname === '/' ? 'index.html' : pathname);
-    const file = Bun.file(filePath);
-    if (await file.exists()) return new Response(file);
+    let decodedPath: string;
+    try {
+      decodedPath = decodeURIComponent(pathname);
+    } catch {
+      return json({ error: 'Bad request' }, 400);
+    }
+    const relativePath = decodedPath === '/' ? 'index.html' : decodedPath.replace(/^\/+/, '');
+    const filePath = path.resolve(PUBLIC_DIR, relativePath);
+    if (filePath.startsWith(PUBLIC_DIR + path.sep)) {
+      const file = Bun.file(filePath);
+      if (await file.exists()) return new Response(file);
+    }
     return new Response(Bun.file(path.join(PUBLIC_DIR, 'index.html')));
   }
 
@@ -317,3 +484,6 @@ Bun.serve({
 });
 
 console.log(`Server running at http://localhost:${PORT}`);
+if (!AUTH_ENABLED) {
+  console.warn('WARNING: APP_PIN is not set — authentication is DISABLED.');
+}
