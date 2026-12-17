@@ -822,6 +822,17 @@ body {
   border-left: 3px solid #e08080;
 }
 
+.entry-item--visited {
+  background: linear-gradient(to left, #fef3c7 0%, #fffbeb 10%, #ffffff 40%);
+  border-right: 3px solid #eab308;
+}
+
+.entry-item--unsold.entry-item--visited {
+  background:
+    linear-gradient(to right, #fde8e8 0%, #fdf2f2 10%, rgba(255, 255, 255, 0) 40%),
+    linear-gradient(to left, #fef3c7 0%, #fffbeb 10%, #ffffff 40%);
+}
+
 /* Tag filter chips row */
 .tag-filter-row {
   display: flex;

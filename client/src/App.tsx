@@ -95,20 +95,27 @@ export default function App() {
       shouldRestoreScrollRef.current = false;
       const saved = listScrollTopRef.current;
       const el = mainRef.current;
-      const restore = () => {
-        if (el && saved > 0) {
+      const targetId = lastVisitedEntryId;
+      const scrollToTarget = (behavior: ScrollBehavior) => {
+        if (targetId) {
+          const target = el.querySelector<HTMLElement>(`[data-entry-id="${CSS.escape(targetId)}"]`);
+          if (target) {
+            target.scrollIntoView({ block: 'center', behavior });
+            return;
+          }
+        }
+        if (saved > 0) {
           el.scrollTop = saved;
         }
       };
-      restore();
-      const t1 = setTimeout(restore, 100);
-      const t2 = setTimeout(restore, 350);
+      const raf = requestAnimationFrame(() => scrollToTarget('instant'));
+      const t1 = setTimeout(() => scrollToTarget('smooth'), 120);
       return () => {
+        cancelAnimationFrame(raf);
         clearTimeout(t1);
-        clearTimeout(t2);
       };
     }
-  }, [selectedEntryId]);
+  }, [selectedEntryId, lastVisitedEntryId]);
 
   function handleEntryAdded() {
     setListKey((k) => k + 1);

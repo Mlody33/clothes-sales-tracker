@@ -889,12 +889,13 @@ export function EntryList({
                   {byMonth[monthKey].map((entry, idx) => (
                     <AnimatedListItem
                       key={entry.id}
-                      className={`entry-item${entry.sellPrice == null ? ' entry-item--unsold' : ''}`}
+                      className={`entry-item${entry.sellPrice == null ? ' entry-item--unsold' : ''}${lastVisitedEntryId === entry.id ? ' entry-item--visited' : ''}`}
                       index={idx}
                     >
                       <button
                         type="button"
                         className="entry-item-button"
+                        data-entry-id={entry.id}
                         onClick={() => { onSelectedEntryIdChange(entry.id); setEditingEntry(entry); }}
                       >
                         <div className="entry-main">
