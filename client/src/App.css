@@ -669,6 +669,11 @@ body {
   color: #3b82f6;
 }
 
+.tag-chip--channel.tag-chip--active:hover {
+  background: rgba(124, 58, 237, 0.18);
+  color: #7c3aed;
+}
+
 .tag-chip.tag-chip--unsold-active:hover {
   background: rgba(220, 60, 60, 0.17);
   color: var(--danger);
@@ -858,6 +863,12 @@ body {
   color: #3b82f6;
 }
 
+.tag-chip--channel.tag-chip--active {
+  background: rgba(124, 58, 237, 0.12);
+  border-color: rgba(124, 58, 237, 0.35);
+  color: #7c3aed;
+}
+
 .tag-chip-clear {
   padding: 4px 10px;
   border-radius: 20px;
@@ -900,6 +911,12 @@ body {
   background: rgba(59, 130, 246, 0.1);
   border: 1px solid rgba(59, 130, 246, 0.25);
   color: #3b82f6;
+}
+
+.entry-tag--channel {
+  background: rgba(124, 58, 237, 0.1);
+  border: 1px solid rgba(124, 58, 237, 0.25);
+  color: #7c3aed;
 }
 
 .entry-tag--unsold {

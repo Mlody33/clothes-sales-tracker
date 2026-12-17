@@ -426,6 +426,7 @@ export function EntryList({
   }
   const availableTags = [
     ...[...seenTags.values()].filter((t) => t.type === 'size').sort((a, b) => a.value.localeCompare(b.value)),
+    ...[...seenTags.values()].filter((t) => t.type === 'channel').sort((a, b) => a.value.localeCompare(b.value)),
     ...[...seenTags.values()].filter((t) => t.type === 'source').sort((a, b) => a.value.localeCompare(b.value)),
   ];
 

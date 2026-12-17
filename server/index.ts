@@ -109,15 +109,53 @@ function buildSessionCookie(req: Request, value: string, maxAgeSeconds: number):
   return parts.join('; ');
 }
 
-const KNOWN_SOURCES = [
-  'zara', 'h&m', 'hm', 'nike', 'adidas', 'reserved', 'stradivarius',
-  'bershka', 'pull&bear', 'mango', 'cropp', 'house', 'mohito', 'shein',
-  'primark', "levi's", 'levis', 'gap', 'guess', 'boss', 'olx', 'allegro',
-  'second hand', 'secondhand', 'vinted',
+const KNOWN_SOURCES: { label: string; aliases: string[] }[] = [
+  { label: 'zara', aliases: ['zara'] },
+  { label: 'h&m', aliases: ['h&m', 'hm'] },
+  { label: 'nike', aliases: ['nike'] },
+  { label: 'adidas', aliases: ['adidas'] },
+  { label: 'reserved', aliases: ['reserved'] },
+  { label: 'stradivarius', aliases: ['stradivarius'] },
+  { label: 'bershka', aliases: ['bershka'] },
+  { label: 'pull&bear', aliases: ['pull&bear', 'pull & bear'] },
+  { label: 'mango', aliases: ['mango'] },
+  { label: 'cropp', aliases: ['cropp'] },
+  { label: 'house', aliases: ['house'] },
+  { label: 'mohito', aliases: ['mohito'] },
+  { label: 'shein', aliases: ['shein'] },
+  { label: 'primark', aliases: ['primark'] },
+  { label: "levi's", aliases: ["levi's", 'levis'] },
+  { label: 'gap', aliases: ['gap'] },
+  { label: 'guess', aliases: ['guess'] },
+  { label: 'boss', aliases: ['boss'] },
+  { label: 'second hand', aliases: ['second hand', 'secondhand'] },
+  { label: 'vinted', aliases: ['vinted'] },
+  { label: 'sinsay', aliases: ['sinsay'] },
+  { label: 'new look', aliases: ['new look', 'newlook'] },
+  { label: 'umbro', aliases: ['umbro'] },
+  { label: '47brand', aliases: ['47brand', '47 brand'] },
+  { label: 'wittchen', aliases: ['wittchen'] },
+  { label: 'c&a', aliases: ['c&a', 'c & a'] },
+  { label: 'converse', aliases: ['converse'] },
+  { label: 'reebok', aliases: ['reebok'] },
+  { label: 'kappahl', aliases: ['kappahl'] },
+  { label: 'ochnik', aliases: ['ochnik'] },
+  { label: 'puccini', aliases: ['puccini'] },
+  { label: 'hunter', aliases: ['hunter'] },
+  { label: 'neonail', aliases: ['neonail'] },
+  { label: 'semilac', aliases: ['semilac'] },
+  { label: 'vbc', aliases: ['vbc'] },
+  { label: 'ffc', aliases: ['ffc'] },
+  { label: 'frs', aliases: ['frs'] },
+];
+
+const KNOWN_CHANNELS: { label: string; aliases: string[] }[] = [
+  { label: 'olx', aliases: ['olx'] },
+  { label: 'allegro', aliases: ['allegro'] },
 ];
 
 interface Tag {
-  type: 'size' | 'source';
+  type: 'size' | 'source' | 'channel';
   value: string;
 }
 
@@ -132,6 +170,21 @@ interface Entry {
   vintedUrl: string | null;
 }
 
+function sourcePattern(source: string): RegExp {
+  const escaped = source.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?<![a-ząćęłńóśźż])${escaped}(?![a-ząćęłńóśźż])`, 'i');
+}
+
+const SOURCE_MATCHERS = KNOWN_SOURCES.map((group) => ({
+  label: group.label.toUpperCase(),
+  patterns: group.aliases.map(sourcePattern),
+}));
+
+const CHANNEL_MATCHERS = KNOWN_CHANNELS.map((group) => ({
+  label: group.label.toUpperCase(),
+  patterns: group.aliases.map(sourcePattern),
+}));
+
 function parseTags(name: string): Tag[] {
   const tags: Tag[] = [];
   const sizeMatches = [...name.matchAll(/roz\.\s*([A-Z0-9]+(?:\/[A-Z0-9]+)?)/gi)];
@@ -139,11 +192,14 @@ function parseTags(name: string): Tag[] {
     tags.push({ type: 'size', value: m[1].toUpperCase() });
   }
   const lower = name.toLowerCase();
-  for (const source of KNOWN_SOURCES) {
-    const escaped = source.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    if (new RegExp(`(?<![a-ząćęłńóśźż])${escaped}(?![a-ząćęłńóśźż])`, 'i').test(lower)) {
-      tags.push({ type: 'source', value: source.toUpperCase() });
-      break;
+  for (const group of CHANNEL_MATCHERS) {
+    if (group.patterns.some((pattern) => pattern.test(lower))) {
+      tags.push({ type: 'channel', value: group.label });
+    }
+  }
+  for (const group of SOURCE_MATCHERS) {
+    if (group.patterns.some((pattern) => pattern.test(lower))) {
+      tags.push({ type: 'source', value: group.label });
     }
   }
   return tags;
