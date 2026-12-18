@@ -3,6 +3,8 @@ FROM oven/bun:1-alpine
 WORKDIR /app
 
 # Build client
+ARG APP_VERSION
+ENV APP_VERSION=$APP_VERSION
 COPY client/package.json client/bun.lock* ./client/
 RUN cd client && bun install --frozen-lockfile
 COPY client/ ./client/

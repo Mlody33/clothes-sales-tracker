@@ -1,5 +1,5 @@
 import { useState, useEffect, useLayoutEffect, useRef, useMemo, type ReactNode } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { m, AnimatePresence } from 'framer-motion';
 import { fetchEntries, fetchMonthlyStats, deleteEntry, updateEntry } from './api';
 import { EditEntryForm } from './EditEntryForm';
 import type { ClothesEntry, MonthlyStat, EntryTag } from './types';
@@ -71,6 +71,63 @@ function StatIconBilans() {
 }
 
 
+const sharedObserverCallbacks = new Map<Element, () => void>();
+let sharedListObserver: IntersectionObserver | null = null;
+
+function getSharedListObserver(): IntersectionObserver {
+  if (!sharedListObserver) {
+    sharedListObserver = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            const cb = sharedObserverCallbacks.get(entry.target);
+            if (cb) {
+              sharedObserverCallbacks.delete(entry.target);
+              sharedListObserver?.unobserve(entry.target);
+              cb();
+            }
+          }
+        }
+      },
+      { threshold: 0, rootMargin: '0px 0px -40px 0px' }
+    );
+  }
+  return sharedListObserver;
+}
+
+function TodayStatsTicker({ items }: { items: { key: string; text: string }[] }) {
+  const [index, setIndex] = useState(0);
+
+  useEffect(() => {
+    if (items.length <= 1) return;
+    const interval = setInterval(() => {
+      setIndex((i) => (i + 1) % items.length);
+    }, 3500);
+    return () => clearInterval(interval);
+  }, [items.length]);
+
+  if (items.length === 0) return null;
+  const current = items[index % items.length];
+
+  return (
+    <div className="screen-title-stats" aria-live="polite">
+      <AnimatePresence mode="wait" initial={false}>
+        <m.span
+          key={current.key}
+          className="screen-title-stat"
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -8 }}
+          transition={{ duration: 0.3, ease: [0.25, 0.46, 0.45, 0.94] }}
+          style={{ display: 'block', whiteSpace: 'nowrap' }}
+        >
+          {current.text}
+        </m.span>
+      </AnimatePresence>
+    </div>
+  );
+}
+
 function AnimatedListItem({ className, index, children }: { className: string; index: number; children: ReactNode }) {
   const [anim, setAnim] = useState({ visible: false, delay: 0 });
   const ref = useRef<HTMLLIElement>(null);
@@ -88,35 +145,31 @@ function AnimatedListItem({ className, index, children }: { className: string; i
   useEffect(() => {
     const el = ref.current;
     if (!el || anim.visible) return;
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        if (entry.isIntersecting) {
-          setAnim({ visible: true, delay: 0 });
-          observer.disconnect();
-        }
-      },
-      { threshold: 0, rootMargin: '0px 0px -40px 0px' }
-    );
+    const observer = getSharedListObserver();
+    sharedObserverCallbacks.set(el, () => setAnim({ visible: true, delay: 0 }));
     observer.observe(el);
-    return () => observer.disconnect();
+    return () => {
+      sharedObserverCallbacks.delete(el);
+      observer.unobserve(el);
+    };
   }, [anim.visible]);
 
   return (
-    <motion.li
+    <m.li
       ref={ref}
       className={className}
       initial={{ opacity: 0, y: 18 }}
       animate={anim.visible ? { opacity: 1, y: 0 } : { opacity: 0, y: 18 }}
       exit={{ opacity: 0, x: 16 }}
+      whileTap={{ scale: 0.92 }}
       transition={{
         duration: 0.3,
         delay: anim.delay,
         ease: [0.25, 0.46, 0.45, 0.94],
       }}
-      layout
     >
       {children}
-    </motion.li>
+    </m.li>
   );
 }
 
@@ -127,7 +180,7 @@ interface EntryListProps {
   filterMonth: number | null;
   onFilterYearChange: (year: number) => void;
   onFilterMonthChange: (month: number | null) => void;
-  justAdded?: boolean;
+  lastAddedEntry?: ClothesEntry | null;
   lastVisitedEntryId?: string | null;
   searchQuery: string;
   onSearchQueryChange: (q: string) => void;
@@ -144,7 +197,7 @@ export function EntryList({
   filterMonth,
   onFilterYearChange,
   onFilterMonthChange,
-  justAdded = false,
+  lastAddedEntry = null,
   lastVisitedEntryId,
   searchQuery,
   onSearchQueryChange,
@@ -158,28 +211,80 @@ export function EntryList({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [editingEntry, setEditingEntry] = useState<ClothesEntry | null>(null);
-  const [todayStatIndex, setTodayStatIndex] = useState(0);
-  const [easterEgg, setEasterEgg] = useState<'idle' | 'active' | 'resetting'>('idle');
+  const [easterEgg, setEasterEgg] = useState<'idle' | 'active' | 'triple' | 'resetting'>('idle');
   const [easterEggCount, setEasterEggCount] = useState(0);
+  const [showVersion, setShowVersion] = useState(false);
+  const [versionCopied, setVersionCopied] = useState(false);
+  const clickStreakRef = useRef(0);
+  const streakTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const versionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
-    if (justAdded) {
-      setEasterEgg('active');
-      setEasterEggCount(c => c + 1);
-    }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    if (!lastAddedEntry) return;
+    setEntries((prev) => (prev.some((e) => e.id === lastAddedEntry.id) ? prev : [lastAddedEntry, ...prev]));
+    setEasterEgg('active');
+    setEasterEggCount(c => c + 1);
+    fetchMonthlyStats()
+      .then((s) => setStats(Array.isArray(s) ? s : []))
+      .catch(() => {});
+  }, [lastAddedEntry]);
 
   useEffect(() => {
-    if (easterEgg === 'active') {
-      const t = setTimeout(() => setEasterEgg('resetting'), 850);
-      return () => clearTimeout(t);
-    }
     if (easterEgg === 'resetting') {
-      const t = setTimeout(() => setEasterEgg('idle'), 50);
+      const t = setTimeout(() => setEasterEgg('idle'), 30);
       return () => clearTimeout(t);
     }
   }, [easterEgg]);
+
+  useEffect(() => {
+    return () => {
+      if (streakTimerRef.current) clearTimeout(streakTimerRef.current);
+      if (versionTimerRef.current) clearTimeout(versionTimerRef.current);
+    };
+  }, []);
+
+  function triggerShowVersion() {
+    setShowVersion(true);
+    setVersionCopied(false);
+    if (versionTimerRef.current) clearTimeout(versionTimerRef.current);
+    versionTimerRef.current = setTimeout(() => {
+      setShowVersion(false);
+      setVersionCopied(false);
+    }, 5000);
+  }
+
+  function handleVersionClick() {
+    navigator.clipboard?.writeText(__APP_VERSION__).catch(() => {});
+    setVersionCopied(true);
+    if (versionTimerRef.current) clearTimeout(versionTimerRef.current);
+    versionTimerRef.current = setTimeout(() => {
+      setShowVersion(false);
+      setVersionCopied(false);
+    }, 1500);
+  }
+
+  function handleIconClick() {
+    if (streakTimerRef.current) clearTimeout(streakTimerRef.current);
+
+    clickStreakRef.current += 1;
+
+    if (clickStreakRef.current >= 3) {
+      clickStreakRef.current = 0;
+      setEasterEgg('triple');
+      setEasterEggCount((c) => c + 1);
+      triggerShowVersion();
+      return;
+    }
+
+    streakTimerRef.current = setTimeout(() => {
+      clickStreakRef.current = 0;
+    }, 1500);
+
+    if (easterEgg === 'idle') {
+      setEasterEgg('active');
+      setEasterEggCount((c) => c + 1);
+    }
+  }
 
   async function load() {
     setLoading(true);
@@ -263,13 +368,6 @@ export function EntryList({
     ];
   }, [entries]);
 
-  useEffect(() => {
-    const interval = setInterval(() => {
-      setTodayStatIndex((i) => (i + 1) % Math.max(1, todayStats.length));
-    }, 3500);
-    return () => clearInterval(interval);
-  }, [todayStats.length]);
-
   /* Sync editingEntry when selectedEntryId changes (e.g. from parent) so detail view can render */
   useEffect(() => {
     if (!selectedEntryId) {
@@ -288,7 +386,9 @@ export function EntryList({
       setEntries((prev) => prev.filter((e) => e.id !== id));
       onSelectedEntryIdChange(null);
       setEditingEntry(null);
-      load();
+      fetchMonthlyStats()
+        .then((s) => setStats(Array.isArray(s) ? s : []))
+        .catch(() => {});
     } catch {
       setError('Nie udało się usunąć');
     }
@@ -334,15 +434,91 @@ export function EntryList({
       onSelectedEntryIdChange(null);
       setEasterEgg('active');
       setEasterEggCount(c => c + 1);
-      load();
+      fetchMonthlyStats()
+        .then((s) => setStats(Array.isArray(s) ? s : []))
+        .catch(() => {});
     } catch {
       setError('Nie udało się zaktualizować');
     }
   }
 
+  const safeEntries = useMemo(() => (Array.isArray(entries) ? entries : []), [entries]);
+
+  const availableYears = useMemo(
+    () =>
+      stats.length > 0
+        ? [...new Set(stats.map((s) => s.month.split('-')[0]))].map(Number).sort((a, b) => b - a)
+        : [new Date().getFullYear()],
+    [stats]
+  );
+
+  const effectiveYear = availableYears.includes(filterYear)
+    ? filterYear
+    : availableYears[0] ?? new Date().getFullYear();
+
+  const effectiveMonth = filterMonth;
+
+  const searchActive = searchQuery.trim().length > 0;
+
+  const periodEntries = useMemo(
+    () =>
+      safeEntries.filter((e) => {
+        const d = new Date(getBoughtAt(e));
+        if (d.getFullYear() !== effectiveYear) return false;
+        if (effectiveMonth != null && d.getMonth() + 1 !== effectiveMonth) return false;
+        return true;
+      }),
+    [safeEntries, effectiveYear, effectiveMonth]
+  );
+
+  const filteredEntries = useMemo(() => {
+    const normalize = (s: string) =>
+      s.toLowerCase().replace(/ł/g, 'l').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    const normalizedQuery = searchActive ? normalize(searchQuery.trim()) : '';
+    return periodEntries.filter((e) => {
+      if (normalizedQuery && !normalize(e.name).includes(normalizedQuery)) return false;
+      if (showUnsoldOnly && e.sellPrice != null) return false;
+      if (selectedTags.length > 0 && !selectedTags.every((t) => e.tags?.some((tag) => tag.value === t))) return false;
+      return true;
+    });
+  }, [periodEntries, searchActive, searchQuery, showUnsoldOnly, selectedTags]);
+
+  const availableTags = useMemo(() => {
+    const allTagsMap = new Map<string, EntryTag>();
+    for (const e of safeEntries) {
+      for (const tag of (e.tags ?? [])) {
+        if (!allTagsMap.has(tag.value)) allTagsMap.set(tag.value, tag);
+      }
+    }
+    const seenTags = new Map<string, EntryTag>();
+    for (const e of periodEntries) {
+      for (const tag of (e.tags ?? [])) {
+        if (!seenTags.has(tag.value)) seenTags.set(tag.value, tag);
+      }
+    }
+    for (const value of selectedTags) {
+      if (!seenTags.has(value) && allTagsMap.has(value)) {
+        seenTags.set(value, allTagsMap.get(value)!);
+      }
+    }
+    return [
+      ...[...seenTags.values()].filter((t) => t.type === 'size').sort((a, b) => a.value.localeCompare(b.value)),
+      ...[...seenTags.values()].filter((t) => t.type === 'channel').sort((a, b) => a.value.localeCompare(b.value)),
+      ...[...seenTags.values()].filter((t) => t.type === 'source').sort((a, b) => a.value.localeCompare(b.value)),
+    ];
+  }, [safeEntries, periodEntries, selectedTags]);
+
+  const { byMonth, months } = useMemo(() => {
+    const grouped = groupEntriesByMonth(filteredEntries);
+    return {
+      byMonth: grouped,
+      months: Object.keys(grouped).sort((a, b) => b.localeCompare(a)),
+    };
+  }, [filteredEntries]);
+
   if (loading) {
     return (
-      <motion.div
+      <m.div
         className="list-screen"
         initial={{ opacity: 1 }}
         animate={{ opacity: 1 }}
@@ -350,147 +526,130 @@ export function EntryList({
       >
         <h2 className="screen-title"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden style={{ display: 'inline-block', verticalAlign: '-0.15em', marginRight: 8 }}><path d="M20.38 3.46 16 2a4 4 0 0 1-8 0L3.62 3.46a2 2 0 0 0-1.34 2.23l.58 3.57a1 1 0 0 0 .99.84H6v10c0 1.1.9 2 2 2h8a2 2 0 0 0 2-2V10h2.15a1 1 0 0 0 .99-.84l.58-3.57a2 2 0 0 0-1.34-2.23z"/></svg>Moja Szafa</h2>
         <div className="loading-wrap">
-          <motion.div
+          <m.div
             className="spinner"
             animate={{ rotate: 360 }}
             transition={{ duration: 1, repeat: Infinity, ease: 'linear' }}
           />
           <p>Ładowanie…</p>
         </div>
-      </motion.div>
+      </m.div>
     );
   }
 
   if (error) {
     return (
-      <motion.div className="list-screen" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
+      <m.div className="list-screen" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
         <h2 className="screen-title"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden style={{ display: 'inline-block', verticalAlign: '-0.15em', marginRight: 8 }}><path d="M20.38 3.46 16 2a4 4 0 0 1-8 0L3.62 3.46a2 2 0 0 0-1.34 2.23l.58 3.57a1 1 0 0 0 .99.84H6v10c0 1.1.9 2 2 2h8a2 2 0 0 0 2-2V10h2.15a1 1 0 0 0 .99-.84l.58-3.57a2 2 0 0 0-1.34-2.23z"/></svg>Moja Szafa</h2>
         <p className="message error">{error}</p>
         <button type="button" className="btn" onClick={load}>
           Spróbuj ponownie
         </button>
-      </motion.div>
+      </m.div>
     );
   }
 
-  const safeEntries = Array.isArray(entries) ? entries : [];
-  const availableYears = stats.length > 0
-    ? [...new Set(stats.map((s) => s.month.split('-')[0]))].map(Number).sort((a, b) => b - a)
-    : [new Date().getFullYear()];
-  const effectiveYear = availableYears.includes(filterYear) ? filterYear : availableYears[0] ?? new Date().getFullYear();
-
-  const availableMonthsForYear = stats.length > 0
-    ? [...new Set(
-        stats
-          .filter((s) => s.month.startsWith(String(effectiveYear)))
-          .map((s) => parseInt(s.month.split('-')[1], 10))
-      )].sort((a, b) => a - b)
-    : [];
-
-  const effectiveMonth = filterMonth != null && availableMonthsForYear.includes(filterMonth)
-    ? filterMonth
-    : null;
-
-  const normalize = (s: string) =>
-    s.toLowerCase().replace(/ł/g, 'l').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-  const searchActive = searchQuery.trim().length > 0;
-  const periodEntries = safeEntries.filter((e) => {
-    const d = new Date(getBoughtAt(e));
-    if (d.getFullYear() !== effectiveYear) return false;
-    if (effectiveMonth != null && d.getMonth() + 1 !== effectiveMonth) return false;
-    return true;
-  });
-  const filteredEntries = (searchActive
-    ? periodEntries.filter((e) => normalize(e.name).includes(normalize(searchQuery.trim())))
-    : periodEntries
-  )
-    .filter((e) => !showUnsoldOnly || e.sellPrice == null)
-    .filter((e) => selectedTags.length === 0 || selectedTags.every((t) => e.tags?.some((tag) => tag.value === t)));
-
-  const allTagsMap = new Map<string, EntryTag>();
-  for (const e of safeEntries) {
-    for (const tag of (e.tags ?? [])) {
-      if (!allTagsMap.has(tag.value)) allTagsMap.set(tag.value, tag);
-    }
-  }
-  const seenTags = new Map<string, EntryTag>();
-  for (const e of periodEntries) {
-    for (const tag of (e.tags ?? [])) {
-      if (!seenTags.has(tag.value)) seenTags.set(tag.value, tag);
-    }
-  }
-  for (const value of selectedTags) {
-    if (!seenTags.has(value) && allTagsMap.has(value)) {
-      seenTags.set(value, allTagsMap.get(value)!);
-    }
-  }
-  const availableTags = [
-    ...[...seenTags.values()].filter((t) => t.type === 'size').sort((a, b) => a.value.localeCompare(b.value)),
-    ...[...seenTags.values()].filter((t) => t.type === 'channel').sort((a, b) => a.value.localeCompare(b.value)),
-    ...[...seenTags.values()].filter((t) => t.type === 'source').sort((a, b) => a.value.localeCompare(b.value)),
-  ];
-
-  const byMonth = groupEntriesByMonth(filteredEntries);
-  const months = Object.keys(byMonth).sort((a, b) => b.localeCompare(a));
   const selectedEntry = selectedEntryId ? safeEntries.find((e) => e.id === selectedEntryId) : null;
-  /* Detail view when an entry is selected */
-  if (selectedEntryId && selectedEntry && editingEntry) {
+  const detailOverlay = selectedEntryId && selectedEntry && editingEntry ? (() => {
     const { month, year } = isoToMonthYear(getBoughtAt(editingEntry));
     return (
-      <EditEntryForm
-        entry={editingEntry}
-        initialName={editingEntry.name}
-        initialBoughtMonth={month}
-        initialBoughtYear={year}
-        initialBoughtPrice={String(editingEntry.boughtPrice)}
-        initialSellPrice={editingEntry.sellPrice != null ? String(editingEntry.sellPrice) : ''}
-        initialVintedUrl={editingEntry.vintedUrl ?? ''}
-        onSave={(fields) => handleSaveEdit(editingEntry.id, fields)}
-        onDelete={handleDelete}
-        onBack={() => {
-          onSelectedEntryIdChange(null);
-          setEditingEntry(null);
-        }}
-      />
+      <m.div
+        key={`detail-${editingEntry.id}`}
+        className="screen-overlay"
+        initial={{ opacity: 0, x: 24 }}
+        animate={{ opacity: 1, x: 0 }}
+        exit={{ opacity: 0, x: 24 }}
+        transition={{ duration: 0.18 }}
+      >
+        <div className="page">
+          <EditEntryForm
+            entry={editingEntry}
+            initialName={editingEntry.name}
+            initialBoughtMonth={month}
+            initialBoughtYear={year}
+            initialBoughtPrice={String(editingEntry.boughtPrice)}
+            initialSellPrice={editingEntry.sellPrice != null ? String(editingEntry.sellPrice) : ''}
+            initialVintedUrl={editingEntry.vintedUrl ?? ''}
+            onSave={(fields) => handleSaveEdit(editingEntry.id, fields)}
+            onDelete={handleDelete}
+            onBack={() => {
+              onSelectedEntryIdChange(null);
+              setEditingEntry(null);
+            }}
+          />
+        </div>
+      </m.div>
     );
-  }
+  })() : null;
 
   return (
-    <motion.div
+    <m.div
       className="list-screen"
       initial={{ opacity: 1 }}
       animate={{ opacity: 1 }}
       transition={{ duration: 0.2 }}
     >
       <div className="screen-title-row">
-        <h2 className="screen-title" style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+        <h2 className="screen-title" style={{ display: 'inline-flex', alignItems: 'center', gap: 8, userSelect: 'none', WebkitUserSelect: 'none' }}>
           <span style={{ position: 'relative', display: 'inline-flex' }}>
-            <motion.span
-              animate={
-                easterEgg === 'active'   ? { rotate: [0, -25, 25, -15, 720], scale: [1, 1.4, 1.4, 1.6, 1] } :
-                easterEgg === 'resetting'? { rotate: 0, scale: 1 } :
-                                           { rotate: [0, 10, 0, -10, 0] }
-              }
-              transition={
-                easterEgg === 'active'    ? { duration: 0.85, ease: [0.36, 0.07, 0.19, 0.97], times: [0, 0.2, 0.4, 0.6, 1] } :
-                easterEgg === 'resetting' ? { duration: 0 } :
-                                            { duration: 2.8, repeat: Infinity, ease: ['easeOut', 'easeIn', 'easeOut', 'easeIn'], times: [0, 0.25, 0.5, 0.75, 1] }
-              }
-              style={{ display: 'inline-flex', transformOrigin: '50% 0%', cursor: 'pointer', willChange: 'transform', WebkitTapHighlightColor: 'transparent' }}
-              onClick={() => {
-                if (easterEgg !== 'idle') return;
-                setEasterEgg('active');
-                setEasterEggCount(c => c + 1);
+            <m.span
+              variants={{
+                idle: {
+                  rotate: [0, 10, 0, -10, 0],
+                  rotateY: 0,
+                  y: 0,
+                  scale: 1,
+                  transition: { duration: 2.8, repeat: Infinity, ease: ['easeOut', 'easeIn', 'easeOut', 'easeIn'], times: [0, 0.25, 0.5, 0.75, 1] },
+                },
+                active: {
+                  rotate: [0, -25, 25, -15, 720],
+                  rotateY: 0,
+                  y: 0,
+                  scale: [1, 1.4, 1.4, 1.6, 1],
+                  transition: { duration: 0.85, ease: [0.36, 0.07, 0.19, 0.97], times: [0, 0.2, 0.4, 0.6, 1] },
+                },
+                triple: {
+                  rotate: 0,
+                  rotateY: [0, 360, 720],
+                  y: [0, -10, 0, -6, 0],
+                  scale: [1, 1.35, 1.1, 1.3, 1],
+                  transition: { duration: 1.1, ease: 'easeInOut', rotate: { duration: 0.2, ease: 'easeOut' } },
+                },
+                resetting: {
+                  rotate: 0,
+                  rotateY: 0,
+                  y: 0,
+                  scale: 1,
+                  transition: { duration: 0 },
+                },
               }}
+              animate={easterEgg}
+              onAnimationComplete={(definition) => {
+                if ((definition === 'active' || definition === 'triple') && definition === easterEgg) {
+                  setEasterEgg('resetting');
+                }
+              }}
+              style={{
+                display: 'inline-flex',
+                transformOrigin: '50% 0%',
+                cursor: 'pointer',
+                willChange: 'transform',
+                WebkitTapHighlightColor: 'transparent',
+              }}
+              onClick={handleIconClick}
             >
               <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M20.38 3.46 16 2a4 4 0 0 1-8 0L3.62 3.46a2 2 0 0 0-1.34 2.23l.58 3.57a1 1 0 0 0 .99.84H6v10c0 1.1.9 2 2 2h8a2 2 0 0 0 2-2V10h2.15a1 1 0 0 0 .99-.84l.58-3.57a2 2 0 0 0-1.34-2.23z"/></svg>
-            </motion.span>
+            </m.span>
             <AnimatePresence>
-              {easterEgg === 'active' && ['👕','👗','👔','👖','🧥','👟','🧣'].map((emoji, i) => {
+              {(easterEgg === 'active' || easterEgg === 'triple') && (
+                easterEgg === 'triple'
+                  ? ['✨','🎉','⭐','🏷️','💎','✨','🎉']
+                  : ['👕','👗','👔','👖','🧥','👟','🧣']
+              ).map((emoji, i) => {
                 const angle = (i / 7) * 2 * Math.PI;
                 const dist = 48 + Math.random() * 20;
                 return (
-                  <motion.span
+                  <m.span
                     key={`${easterEggCount}-${i}`}
                     style={{ position: 'absolute', top: 0, left: 0, pointerEvents: 'none', fontSize: 14, lineHeight: 1 }}
                     initial={{ x: 0, y: 0, opacity: 1, scale: 0, rotate: 0 }}
@@ -499,30 +658,53 @@ export function EntryList({
                     transition={{ duration: 0.7, ease: 'easeOut', delay: i * 0.04 }}
                   >
                     {emoji}
-                  </motion.span>
+                  </m.span>
                 );
               })}
             </AnimatePresence>
           </span>
           Moja Szafa
-        </h2>
-        <div className="screen-title-stats" aria-live="polite">
-          <AnimatePresence mode="wait" initial={false}>
-            {todayStats.length > 0 && (
-              <motion.span
-                key={todayStats[todayStatIndex % todayStats.length].key}
-                className="screen-title-stat"
-                initial={{ opacity: 0, y: 8 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -8 }}
-                transition={{ duration: 0.3, ease: [0.25, 0.46, 0.45, 0.94] }}
-                style={{ display: 'block', whiteSpace: 'nowrap' }}
+          <AnimatePresence>
+            {showVersion && (
+              <m.button
+                type="button"
+                onClick={handleVersionClick}
+                title="Kliknij, aby skopiować wersję"
+                initial={{ opacity: 0, scale: 0.8, x: -4 }}
+                animate={{ opacity: 1, scale: 1, x: 0 }}
+                exit={{ opacity: 0, scale: 0.8 }}
+                whileTap={{ scale: 0.92 }}
+                transition={{ duration: 0.2 }}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  fontSize: '0.68rem',
+                  fontWeight: 500,
+                  fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                  color: versionCopied ? 'var(--success)' : 'var(--text-muted)',
+                  background: versionCopied ? 'rgba(74, 124, 89, 0.14)' : 'rgba(44, 42, 38, 0.07)',
+                  border: 'none',
+                  padding: '2px 6px',
+                  borderRadius: 6,
+                  letterSpacing: '0.02em',
+                  cursor: 'pointer',
+                  WebkitTapHighlightColor: 'transparent',
+                }}
               >
-                {todayStats[todayStatIndex % todayStats.length].text}
-              </motion.span>
+                {versionCopied ? (
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-label="Skopiowano">
+                    <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
+                    <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
+                  </svg>
+                ) : (
+                  __APP_VERSION__
+                )}
+              </m.button>
             )}
           </AnimatePresence>
-        </div>
+        </h2>
+        <TodayStatsTicker items={todayStats} />
       </div>
 
       {/* Period filter */}
@@ -554,9 +736,13 @@ export function EntryList({
               }}
             >
               {availableYears.map((y) => {
-                const months = [...new Set(
+                const monthSet = new Set(
                   stats.filter((s) => s.month.startsWith(String(y))).map((s) => parseInt(s.month.split('-')[1], 10))
-                )].sort((a, b) => a - b);
+                );
+                if (y === effectiveYear && effectiveMonth != null) {
+                  monthSet.add(effectiveMonth);
+                }
+                const months = [...monthSet].sort((a, b) => a - b);
                 return (
                   <optgroup key={y} label={String(y)}>
                     <option value={`${y}`}>Cały rok</option>
@@ -567,7 +753,7 @@ export function EntryList({
                 );
               })}
             </select>
-            <motion.button
+            <m.button
               type="button"
               className="btn btn-primary list-filter-today"
               onClick={() => {
@@ -582,7 +768,7 @@ export function EntryList({
               whileTap={{ scale: 0.92 }}
             >
               <AnimatePresence mode="wait" initial={false}>
-                <motion.span
+                <m.span
                   key={isTodaySelected ? 'icon-year' : 'icon-month'}
                   initial={{ opacity: 0, y: 6 }}
                   animate={{ opacity: 1, y: 0 }}
@@ -594,11 +780,11 @@ export function EntryList({
                     ? <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg>
                     : <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><rect width="18" height="18" x="3" y="4" rx="2" ry="2"/><line x1="16" x2="16" y1="2" y2="6"/><line x1="8" x2="8" y1="2" y2="6"/><line x1="3" x2="21" y1="10" y2="10"/><line x1="8" x2="8" y1="14" y2="14"/></svg>
                   }
-                </motion.span>
+                </m.span>
               </AnimatePresence>
               <span className="list-filter-today-label">
                 <AnimatePresence mode="wait" initial={false}>
-                  <motion.span
+                  <m.span
                     key={isTodaySelected ? 'year' : 'month'}
                     initial={{ opacity: 0, y: 6 }}
                     animate={{ opacity: 1, y: 0 }}
@@ -607,10 +793,10 @@ export function EntryList({
                     style={{ display: 'inline-block' }}
                   >
                     {isTodaySelected ? 'Ten rok' : 'Ten miesiąc'}
-                  </motion.span>
+                  </m.span>
                 </AnimatePresence>
               </span>
-            </motion.button>
+            </m.button>
           </div>
         );
       })()}
@@ -639,9 +825,8 @@ export function EntryList({
       {/* Filter chips row: unsold toggle + tag chips */}
       <div className="tag-filter-row" style={{ marginBottom: 14 }}>
         <AnimatePresence mode="popLayout" initial={false}>
-          <motion.button
+          <m.button
             key="unsold"
-            layout
             type="button"
             className={`tag-chip tag-chip--unsold${showUnsoldOnly ? ' tag-chip--unsold-active' : ''}`}
             onClick={() => onShowUnsoldOnlyChange(!showUnsoldOnly)}
@@ -652,13 +837,12 @@ export function EntryList({
             whileTap={{ scale: 0.92 }}
           >
             Nie sprzedane
-          </motion.button>
+          </m.button>
           {availableTags.map((tag) => {
             const active = selectedTags.includes(tag.value);
             return (
-              <motion.button
+              <m.button
                 key={tag.value}
-                layout
                 type="button"
                 className={`tag-chip tag-chip--${tag.type}${active ? ' tag-chip--active' : ''}`}
                 onClick={() =>
@@ -673,13 +857,12 @@ export function EntryList({
                 whileTap={{ scale: 0.92 }}
               >
                 {tag.value}
-              </motion.button>
+              </m.button>
             );
           })}
           {(selectedTags.length > 0 || showUnsoldOnly) && (
-            <motion.button
+            <m.button
               key="clear"
-              layout
               type="button"
               className="tag-chip-clear"
               onClick={() => { onSelectedTagsChange([]); onShowUnsoldOnlyChange(false); }}
@@ -689,7 +872,7 @@ export function EntryList({
               transition={{ duration: 0.18, ease: [0.25, 0.46, 0.45, 0.94] }}
             >
               ✕ wyczyść
-            </motion.button>
+            </m.button>
           )}
         </AnimatePresence>
       </div>
@@ -707,7 +890,7 @@ export function EntryList({
           if (s) {
             const bilans = s.soldTotal - s.boughtTotal;
             statsContent = (
-              <motion.section
+              <m.section
                 key={statsKey}
                 className="monthly-stats"
                 initial={{ opacity: 0, y: 12 }}
@@ -717,7 +900,7 @@ export function EntryList({
               >
                 <h3>Statystyki</h3>
                 <div className="stats-cards">
-                  <motion.div
+                  <m.div
                     className="stat-card"
                     initial={{ opacity: 0, scale: 0.98 }}
                     animate={{ opacity: 1, scale: 1 }}
@@ -752,9 +935,9 @@ export function EntryList({
                       {bilans >= 0 ? '+' : ''}{bilans.toFixed(2)} zł
                     </span>
                   </div>
-                </motion.div>
+                </m.div>
               </div>
-            </motion.section>
+            </m.section>
             );
           }
         } else {
@@ -770,7 +953,7 @@ export function EntryList({
             );
             const bilans = aggregated.soldTotal - aggregated.boughtTotal;
             statsContent = (
-              <motion.section
+              <m.section
                 key={statsKey}
                 className="monthly-stats"
                 initial={{ opacity: 0, y: 12 }}
@@ -780,7 +963,7 @@ export function EntryList({
               >
                 <h3>Statystyki</h3>
                 <div className="stats-cards">
-                  <motion.div
+                  <m.div
                     className="stat-card"
                     initial={{ opacity: 0, scale: 0.98 }}
                     animate={{ opacity: 1, scale: 1 }}
@@ -815,15 +998,15 @@ export function EntryList({
                     {bilans >= 0 ? '+' : ''}{bilans.toFixed(2)} zł
                   </span>
                 </div>
-              </motion.div>
+              </m.div>
             </div>
-          </motion.section>
+          </m.section>
             );
           }
         }
         return statsContent
           ? (
-            <motion.div
+            <m.div
               key="stats-card"
               initial={{ opacity: 0, height: 0, marginBottom: 0 }}
               animate={{ opacity: 1, height: 'auto', marginBottom: 0 }}
@@ -832,7 +1015,7 @@ export function EntryList({
               style={{ overflow: 'hidden' }}
             >
               <AnimatePresence mode="wait">{statsContent}</AnimatePresence>
-            </motion.div>
+            </m.div>
           )
           : null;
       })()}
@@ -841,7 +1024,7 @@ export function EntryList({
       {/* List by month – key by filter so list animates when switching e.g. Dziś ↔ Rok */}
       <section className="entries-by-month">
         <AnimatePresence mode="popLayout">
-          <motion.div
+          <m.div
             key={searchActive ? `search-${searchQuery.trim()}` : `list-${effectiveYear}-${effectiveMonth ?? 'all'}`}
             initial={{ opacity: 0, y: 14 }}
             animate={{ opacity: 1, y: 0 }}
@@ -850,7 +1033,7 @@ export function EntryList({
             style={{ width: '100%' }}
           >
         {months.length === 0 ? (
-          <motion.p
+          <m.p
             className="empty-state"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -861,10 +1044,10 @@ export function EntryList({
   : showUnsoldOnly
     ? 'Filtr "Nie sprzedane" jest aktywny. Wszystkie pozycje w tym okresie zostały sprzedane!'
     : 'Brak pozycji.'}
-          </motion.p>
+          </m.p>
         ) : (
           months.map((monthKey) => (
-            <motion.div
+            <m.div
               key={monthKey}
               className="month-block"
               initial={{ opacity: 0, y: 8 }}
@@ -872,7 +1055,7 @@ export function EntryList({
               transition={{ duration: 0.22, delay: 0.03 }}
             >
               <AnimatePresence mode="wait" initial={false}>
-                <motion.h4
+                <m.h4
                   key={`${monthKey}-${showUnsoldOnly}`}
                   className="month-heading"
                   initial={{ opacity: 0, y: -6 }}
@@ -882,10 +1065,10 @@ export function EntryList({
                 >
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden style={{ display: 'inline-block', verticalAlign: 'middle', marginRight: 6, opacity: 0.6 }}><rect width="18" height="18" x="3" y="4" rx="2" ry="2"/><line x1="16" x2="16" y1="2" y2="6"/><line x1="8" x2="8" y1="2" y2="6"/><line x1="3" x2="21" y1="10" y2="10"/></svg>
                   {formatMonth(monthKey)}
-                </motion.h4>
+                </m.h4>
               </AnimatePresence>
               <ul className="entry-list">
-                <AnimatePresence mode="popLayout">
+                <AnimatePresence>
                   {byMonth[monthKey].map((entry, idx) => (
                     <AnimatedListItem
                       key={entry.id}
@@ -895,7 +1078,6 @@ export function EntryList({
                       <button
                         type="button"
                         className="entry-item-button"
-                        data-entry-id={entry.id}
                         onClick={() => { onSelectedEntryIdChange(entry.id); setEditingEntry(entry); }}
                       >
                         <div className="entry-main">
@@ -956,12 +1138,13 @@ export function EntryList({
                   ))}
                 </AnimatePresence>
               </ul>
-            </motion.div>
+            </m.div>
           ))
         )}
-          </motion.div>
+          </m.div>
         </AnimatePresence>
       </section>
-    </motion.div>
+      <AnimatePresence>{detailOverlay}</AnimatePresence>
+    </m.div>
   );
 }

@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile, access } from 'fs/promises';
+import { mkdir, readFile, writeFile, access, stat } from 'fs/promises';
 import { existsSync } from 'fs';
 import { createHash, createHmac, timingSafeEqual } from 'crypto';
 import path from 'path';
@@ -214,16 +214,34 @@ async function ensureDataFile(): Promise<void> {
   }
 }
 
+/* In-memory cache of the parsed entries file. Reused while the file's mtime and size are unchanged,
+   so external replacements of entries.json are still picked up without a restart. */
+let entriesCache: { mtimeMs: number; size: number; entries: Entry[] } | null = null;
+
 async function readEntries(): Promise<Entry[]> {
   await ensureDataFile();
+  const info = await stat(DATA_FILE);
+  if (entriesCache && entriesCache.mtimeMs === info.mtimeMs && entriesCache.size === info.size) {
+    return entriesCache.entries;
+  }
   const raw = await readFile(DATA_FILE, 'utf-8');
   const data = JSON.parse(raw);
-  return data.entries ?? [];
+  const entries: Entry[] = data.entries ?? [];
+  entriesCache = { mtimeMs: info.mtimeMs, size: info.size, entries };
+  return entries;
 }
 
 async function writeEntries(entries: Entry[]): Promise<void> {
   await ensureDataFile();
-  await writeFile(DATA_FILE, JSON.stringify({ entries }, null, 2));
+  try {
+    await writeFile(DATA_FILE, JSON.stringify({ entries }, null, 2));
+  } catch (err) {
+    // Handlers may have mutated the cached array in place; drop it so the next read reloads from disk.
+    entriesCache = null;
+    throw err;
+  }
+  const info = await stat(DATA_FILE);
+  entriesCache = { mtimeMs: info.mtimeMs, size: info.size, entries };
 }
 
 function json(data: unknown, status = 200): Response {
@@ -442,7 +460,7 @@ async function handleRequest(req: Request): Promise<Response> {
       };
       entries.push(entry);
       await writeEntries(entries);
-      return json(entry, 201);
+      return json({ ...entry, tags: parseTags(entry.name) }, 201);
     } catch (err) {
       console.error(err);
       return json({ error: 'Failed to add entry' }, 500);
@@ -480,7 +498,7 @@ async function handleRequest(req: Request): Promise<Response> {
         entries[idx].vintedUrl = vintedUrl === '' ? null : String(vintedUrl).trim();
       }
       await writeEntries(entries);
-      return json(entries[idx]);
+      return json({ ...entries[idx], tags: parseTags(entries[idx].name) });
     } catch (err) {
       console.error(err);
       return json({ error: 'Failed to update entry' }, 500);

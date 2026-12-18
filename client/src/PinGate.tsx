@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { motion } from 'framer-motion';
+import { m } from 'framer-motion';
 import { loginWithPin } from './api';
 
 const PIN_LENGTH = 6;
@@ -77,7 +77,7 @@ export function PinGate({ onSuccess }: PinGateProps) {
 
   return (
     <div className="pin-gate">
-      <motion.div
+      <m.div
         key={shakeKey}
         className="pin-card"
         initial={shakeKey > 0 ? { x: 0 } : { opacity: 0, y: 12 }}
@@ -136,7 +136,7 @@ export function PinGate({ onSuccess }: PinGateProps) {
             );
           })}
         </div>
-      </motion.div>
+      </m.div>
     </div>
   );
 }

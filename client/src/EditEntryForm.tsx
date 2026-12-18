@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
-import { motion, AnimatePresence } from 'framer-motion';
+import { m, AnimatePresence } from 'framer-motion';
 import type { ClothesEntry } from './types';
 
 const MONTH_NAMES = [
@@ -81,7 +81,7 @@ export function EditEntryForm({
     sellPrice !== initialSellPrice;
 
   return (
-    <motion.div
+    <m.div
       className="list-screen entry-detail-screen"
       initial={{ opacity: 0, x: 32 }}
       animate={{ opacity: 1, x: 0 }}
@@ -182,7 +182,7 @@ export function EditEntryForm({
           </dl>
 
           <div className="entry-detail-actions">
-            <motion.button
+            <m.button
               type="button"
               className="btn btn-primary"
               onClick={() => onSave({ name, boughtMonth, boughtYear, boughtPrice, sellPrice, vintedUrl })}
@@ -191,8 +191,8 @@ export function EditEntryForm({
             >
               <svg className="btn-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M20 6 9 17l-5-5" /></svg>
               Zapisz
-            </motion.button>
-            <motion.button
+            </m.button>
+            <m.button
               type="button"
               className="btn danger"
               onClick={() => setConfirmDelete(true)}
@@ -200,8 +200,8 @@ export function EditEntryForm({
             >
               <svg className="btn-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M3 6h18" /><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6" /><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" /><line x1="10" x2="10" y1="11" y2="17" /><line x1="14" x2="14" y1="11" y2="17" /></svg>
               Usuń
-            </motion.button>
-            <motion.button
+            </m.button>
+            <m.button
               type="button"
               className="btn back-to-list-button"
               onClick={() => hasChanges ? setConfirmBack(true) : onBack()}
@@ -209,14 +209,14 @@ export function EditEntryForm({
             >
               <svg className="btn-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M19 12H5M12 19l-7-7 7-7" /></svg>
               Powrót do listy
-            </motion.button>
+            </m.button>
           </div>
         </div>
       </div>
 
       {confirmDelete && createPortal(
         <AnimatePresence>
-          <motion.div
+          <m.div
             key="confirm-overlay"
             className="confirm-overlay"
             initial={{ opacity: 0 }}
@@ -225,7 +225,7 @@ export function EditEntryForm({
             transition={{ duration: 0.2 }}
             onClick={() => setConfirmDelete(false)}
           >
-            <motion.div
+            <m.div
               className="confirm-dialog"
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
@@ -235,7 +235,7 @@ export function EditEntryForm({
             >
               <p className="confirm-message">Czy na pewno chcesz usunąć tę pozycję?</p>
               <div className="confirm-actions">
-                <motion.button
+                <m.button
                   type="button"
                   className="btn danger"
                   onClick={() => onDelete(entry.id)}
@@ -243,8 +243,8 @@ export function EditEntryForm({
                 >
                   <svg className="btn-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M3 6h18" /><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6" /><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" /><line x1="10" x2="10" y1="11" y2="17" /><line x1="14" x2="14" y1="11" y2="17" /></svg>
                   Usuń
-                </motion.button>
-                <motion.button
+                </m.button>
+                <m.button
                   type="button"
                   className="btn back-to-list-button"
                   onClick={() => setConfirmDelete(false)}
@@ -252,16 +252,16 @@ export function EditEntryForm({
                 >
                   <svg className="btn-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg>
                   Anuluj
-                </motion.button>
+                </m.button>
               </div>
-            </motion.div>
-          </motion.div>
+            </m.div>
+          </m.div>
         </AnimatePresence>,
         document.body
       )}
       {confirmBack && createPortal(
         <AnimatePresence>
-          <motion.div
+          <m.div
             key="confirm-back-overlay"
             className="confirm-overlay"
             initial={{ opacity: 0 }}
@@ -270,7 +270,7 @@ export function EditEntryForm({
             transition={{ duration: 0.2 }}
             onClick={() => setConfirmBack(false)}
           >
-            <motion.div
+            <m.div
               className="confirm-dialog"
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
@@ -280,7 +280,7 @@ export function EditEntryForm({
             >
               <p className="confirm-message">Masz niezapisane zmiany. Czy na pewno chcesz wrócić do listy?</p>
               <div className="confirm-actions">
-                <motion.button
+                <m.button
                   type="button"
                   className="btn danger"
                   onClick={onBack}
@@ -288,8 +288,8 @@ export function EditEntryForm({
                 >
                   <svg className="btn-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M19 12H5M12 19l-7-7 7-7" /></svg>
                   Wróć
-                </motion.button>
-                <motion.button
+                </m.button>
+                <m.button
                   type="button"
                   className="btn back-to-list-button"
                   onClick={() => setConfirmBack(false)}
@@ -297,13 +297,13 @@ export function EditEntryForm({
                 >
                   <svg className="btn-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg>
                   Zostań
-                </motion.button>
+                </m.button>
               </div>
-            </motion.div>
-          </motion.div>
+            </m.div>
+          </m.div>
         </AnimatePresence>,
         document.body
       )}
-    </motion.div>
+    </m.div>
   );
 }

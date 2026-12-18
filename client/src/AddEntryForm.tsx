@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { m, AnimatePresence } from 'framer-motion';
 import { addEntry, fetchPriceSuggestions, fetchCommonSizes } from './api';
+import type { ClothesEntry } from './types';
 
 
 const MONTH_NAMES = [
@@ -13,7 +14,7 @@ interface AddEntryFormProps {
   boughtYear: number;
   onBoughtMonthChange: (month: number) => void;
   onBoughtYearChange: (year: number) => void;
-  onAdded: () => void;
+  onAdded: (entry: ClothesEntry) => void;
   onBack?: () => void;
 }
 
@@ -52,7 +53,7 @@ export function AddEntryForm({
     setLoading(true);
     try {
       const boughtDate = `${boughtYear}-${String(boughtMonth).padStart(2, '0')}-01`;
-      await addEntry({
+      const created = await addEntry({
         name: name.trim(),
         boughtPrice: bp,
         boughtDate,
@@ -63,7 +64,7 @@ export function AddEntryForm({
       setName('');
       setBoughtPrice('');
       setSellPrice('');
-      onAdded();
+      onAdded(created);
       setTimeout(() => setSuccess(false), 2000);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Coś poszło nie tak');
@@ -73,13 +74,13 @@ export function AddEntryForm({
   }
 
   return (
-    <motion.div
+    <m.div
       className="add-form"
       initial={{ opacity: 0, y: 20 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.3 }}
     >
-      <motion.form
+      <m.form
         onSubmit={handleSubmit}
         className="form"
         initial={{ opacity: 0 }}
@@ -98,7 +99,7 @@ export function AddEntryForm({
           />
           <AnimatePresence>
             {submitted && !name.trim() && (
-              <motion.span
+              <m.span
                 className="input-error-hint"
                 initial={{ opacity: 0, y: -4, height: 0 }}
                 animate={{ opacity: 1, y: 0, height: 'auto' }}
@@ -106,7 +107,7 @@ export function AddEntryForm({
                 transition={{ duration: 0.18, ease: [0.25, 0.46, 0.45, 0.94] }}
               >
                 Nazwa jest wymagana
-              </motion.span>
+              </m.span>
             )}
           </AnimatePresence>
           {sizeSuggestions.length > 0 && (
@@ -147,7 +148,7 @@ export function AddEntryForm({
           />
           <AnimatePresence>
             {submitted && boughtPrice === '' && (
-              <motion.span
+              <m.span
                 key="empty"
                 className="input-error-hint"
                 initial={{ opacity: 0, y: -4, height: 0 }}
@@ -156,10 +157,10 @@ export function AddEntryForm({
                 transition={{ duration: 0.18, ease: [0.25, 0.46, 0.45, 0.94] }}
               >
                 Cena zakupu jest wymagana
-              </motion.span>
+              </m.span>
             )}
             {submitted && boughtPrice !== '' && (isNaN(parseFloat(boughtPrice)) || parseFloat(boughtPrice) < 0) && (
-              <motion.span
+              <m.span
                 key="invalid"
                 className="input-error-hint"
                 initial={{ opacity: 0, y: -4, height: 0 }}
@@ -168,7 +169,7 @@ export function AddEntryForm({
                 transition={{ duration: 0.18, ease: [0.25, 0.46, 0.45, 0.94] }}
               >
                 Podaj prawidłową cenę (liczba ≥ 0)
-              </motion.span>
+              </m.span>
             )}
           </AnimatePresence>
           {priceSuggestions.length > 0 && (
@@ -211,7 +212,7 @@ export function AddEntryForm({
         </label>
         <AnimatePresence>
           {(boughtMonth !== new Date().getMonth() + 1 || boughtYear !== new Date().getFullYear()) && (
-            <motion.p
+            <m.p
               className="message warning"
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
@@ -230,7 +231,7 @@ export function AddEntryForm({
               >
                 Dzisiaj
               </button>
-            </motion.p>
+            </m.p>
           )}
         </AnimatePresence>
         <label className="label">
@@ -247,24 +248,24 @@ export function AddEntryForm({
           />
         </label>
         {error && (
-          <motion.p
+          <m.p
             className="message error"
             initial={{ opacity: 0, scale: 0.95 }}
             animate={{ opacity: 1, scale: 1 }}
           >
             {error}
-          </motion.p>
+          </m.p>
         )}
         {success && (
-          <motion.p
+          <m.p
             className="message success"
             initial={{ opacity: 0, scale: 0.95 }}
             animate={{ opacity: 1, scale: 1 }}
           >
             Pozycja dodana pomyślnie.
-          </motion.p>
+          </m.p>
         )}
-        <motion.button
+        <m.button
           type="submit"
           className="btn btn-primary"
           disabled={loading}
@@ -276,9 +277,9 @@ export function AddEntryForm({
             </svg>
           )}
           {loading ? 'Dodawanie…' : 'Dodaj wpis'}
-        </motion.button>
+        </m.button>
         {onBack && (
-          <motion.button
+          <m.button
             type="button"
             className="btn back-to-list-button"
             onClick={onBack}
@@ -288,9 +289,9 @@ export function AddEntryForm({
               <path d="M19 12H5M12 19l-7-7 7-7" />
             </svg>
             Powrót do listy
-          </motion.button>
+          </m.button>
         )}
-      </motion.form>
-    </motion.div>
+      </m.form>
+    </m.div>
   );
 }
